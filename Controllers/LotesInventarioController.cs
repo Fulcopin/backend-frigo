@@ -995,6 +995,17 @@ namespace FormBuilder.API.Controllers
             return Ok(new { total = filas.Count, filas });
         }
 
+        // ── CACHÉ EN MEMORIA (2 minutos) ──────────────────────────────────────
+        // La pantalla de Clasificación pide el resumen de TODAS las plantillas de
+        // producción al entrar y al cambiar filtros. Cada pedido escaneaba los
+        // formularios y ADEMÁS toda la tabla de inventario (1200+ lotes): con 8-10
+        // plantillas eso es lo que la hacía tardar y "parecer que se cuelga".
+        // Se cachea el índice de inventario y cada resumen por plantilla+rango.
+        private static readonly object _cacheLock = new();
+        private static (DateTime ts, Dictionary<string, (int Id, string? Clasificacion)> map) _cacheInv;
+        private static readonly Dictionary<string, (DateTime ts, object data)> _cacheResumen = new();
+        private static readonly TimeSpan _cacheVida = TimeSpan.FromMinutes(2);
+
         // ── GET /api/LotesInventario/resumen-produccion ───────────────────────
         /// <summary>
         /// Resumen de producción de CUALQUIER formulario, no solo del PD-04.
@@ -1010,6 +1021,17 @@ namespace FormBuilder.API.Controllers
             [FromQuery] DateTime? hasta,
             [FromQuery] int templateId = 101)
         {
+            var claveCache = $"{templateId}|{desde:yyyy-MM-dd}|{hasta:yyyy-MM-dd}";
+            lock (_cacheLock)
+            {
+                if (_cacheResumen.TryGetValue(claveCache, out var enCache) &&
+                    DateTime.UtcNow - enCache.ts < _cacheVida)
+                {
+                    return Ok(enCache.data);
+                }
+            }
+
+
             var q = _context.FilledForms.AsNoTracking().Where(f => f.TemplateID == templateId);
             if (desde.HasValue) q = q.Where(f => f.CreatedAt >= desde.Value);
             if (hasta.HasValue) q = q.Where(f => f.CreatedAt < hasta.Value.AddDays(1)); // fin inclusivo
@@ -1019,14 +1041,25 @@ namespace FormBuilder.API.Controllers
                 .Select(f => new { f.FormID, f.HeaderData, f.BodyData, f.CreatedAt })
                 .ToListAsync();
 
-            // Clasificaciones ya guardadas en inventario, indexadas por NumeroLote
-            var inv = await _context.LotesInventario
-                .Select(l => new { l.Id, l.NumeroLote, l.Clasificacion })
-                .ToListAsync();
-            var invByNum = new Dictionary<string, (int Id, string? Clasificacion)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var x in inv)
-                if (!string.IsNullOrWhiteSpace(x.NumeroLote))
-                    invByNum[x.NumeroLote] = (x.Id, x.Clasificacion);
+            // Clasificaciones ya guardadas en inventario, indexadas por NumeroLote.
+            // Se cachea: es la misma tabla para todas las plantillas.
+            Dictionary<string, (int Id, string? Clasificacion)> invByNum;
+            lock (_cacheLock)
+            {
+                invByNum = (DateTime.UtcNow - _cacheInv.ts < _cacheVida) ? _cacheInv.map : null;
+            }
+            if (invByNum == null)
+            {
+                var inv = await _context.LotesInventario
+                    .AsNoTracking()
+                    .Select(l => new { l.Id, l.NumeroLote, l.Clasificacion })
+                    .ToListAsync();
+                invByNum = new Dictionary<string, (int Id, string? Clasificacion)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var x in inv)
+                    if (!string.IsNullOrWhiteSpace(x.NumeroLote))
+                        invByNum[x.NumeroLote] = (x.Id, x.Clasificacion);
+                lock (_cacheLock) { _cacheInv = (DateTime.UtcNow, invByNum); }
+            }
 
             var filas = new List<object>();
 
@@ -1112,7 +1145,9 @@ namespace FormBuilder.API.Controllers
                 }
             }
 
-            return Ok(new { total = filas.Count, filas });
+            var respuestaResumen = new { total = filas.Count, filas };
+            lock (_cacheLock) { _cacheResumen[claveCache] = (DateTime.UtcNow, respuestaResumen); }
+            return Ok(respuestaResumen);
         }
 
         // ── GET /api/LotesInventario/formularios-produccion ───────────────────
