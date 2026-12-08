@@ -1592,6 +1592,48 @@ public async Task<ActionResult<object>> GetErpReport(
             if (relatedAlerts.Any())
                 _context.Alerts.RemoveRange(relatedAlerts);
 
+            // 📦 INVENTARIO: deshacer lo que este formulario movió.
+            //
+            // Borrar un formulario no puede dejar el inventario descuadrado: si
+            // sus tablas consumieron lotes, esas libras tienen que VOLVER al
+            // saldo del lote y quedar registradas como reversa en el kardex.
+            var movimientosDelForm = await _context.MovimientosInventario
+                .Where(m => m.FormId == id)
+                .ToListAsync();
+
+            var lotesDevueltos = 0;
+            foreach (var m in movimientosDelForm.Where(m => m.Tipo == "salida"))
+            {
+                var lote = await _context.LotesInventario
+                    .FirstOrDefaultAsync(l => l.Id == m.LoteInventarioId);
+                if (lote != null)
+                {
+                    lote.Saldo += m.Cantidad;
+                    lote.Estado = "disponible";
+                    lote.ActualizadoEn = DateTime.UtcNow;
+                    lotesDevueltos++;
+                }
+
+                // La reversa se guarda como ENTRADA (no se borra la salida): así
+                // el kardex muestra que se consumió y que se devolvió.
+                _context.MovimientosInventario.Add(new MovimientoInventario
+                {
+                    LoteInventarioId = m.LoteInventarioId,
+                    NumeroLote = m.NumeroLote,
+                    Tipo = "entrada",
+                    Cantidad = m.Cantidad,
+                    SaldoResultante = lote?.Saldo ?? 0,
+                    Proceso = "Reversa por eliminación de formulario",
+                    FormId = id,
+                    Notas = $"Devolución de la salida del formulario #{id}",
+                    CreadoEn = DateTime.UtcNow,
+                });
+            }
+
+            // ⚠️ Los lotes NO se borran: si este formulario los dio de alta y
+            // otro proceso los consumió, borrarlos rompería la trazabilidad. Si
+            // hay que sacar un lote equivocado, se borra desde el Inventario.
+
             _context.FilledForms.Remove(filledForm);
             await _context.SaveChangesAsync();
 
