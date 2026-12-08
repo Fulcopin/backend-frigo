@@ -696,10 +696,35 @@ namespace FormBuilder.API.Controllers
         {
             var lote = await _context.LotesInventario.FindAsync(id);
             if (lote == null) return NotFound(new { message = $"Lote ID {id} no encontrado." });
+
+            // ↩ LIBERAR = RESTABLECER. Antes solo cambiaba el estado a "disponible"
+            // y dejaba el saldo en 0: el lote aparecía disponible pero sin libras,
+            // así que no se podía volver a usar y parecía que se habían perdido.
+            // Ahora devuelve el peso neto completo y lo anota en el kardex como
+            // entrada de reversa (queda el rastro de qué se devolvió y cuándo).
+            var devuelto = 0m;
+            if (lote.Saldo < lote.PesoNeto)
+            {
+                devuelto = lote.PesoNeto - lote.Saldo;
+                lote.Saldo = lote.PesoNeto;
+                _context.MovimientosInventario.Add(new MovimientoInventario
+                {
+                    LoteInventarioId = lote.Id,
+                    NumeroLote = lote.NumeroLote,
+                    Tipo = "entrada",
+                    Cantidad = devuelto,
+                    SaldoResultante = lote.Saldo,
+                    Proceso = "Reversa (lote liberado)",
+                    FormId = null,
+                    Notas = $"Devolución al liberar el lote: +{devuelto:0.##} lb",
+                    CreadoEn = DateTime.UtcNow,
+                });
+            }
+
             lote.Estado = "disponible";
             lote.ActualizadoEn = DateTime.UtcNow;
             await _context.SaveChangesAsync();
-            return Ok(lote);
+            return Ok(new { lote.Id, lote.NumeroLote, lote.Saldo, lote.Estado, devuelto });
         }
 
         // ── GET /api/LotesInventario/cambio-proceso-resumen ───────────────────
