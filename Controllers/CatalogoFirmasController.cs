@@ -1,3 +1,4 @@
+﻿using FormBuilder.API.Services;
 using FormBuilder.API.Data;
 using FormBuilder.API.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -143,6 +144,14 @@ namespace FormBuilder.API.Controllers
         [HttpPost("guardar-firma")]
         public async Task<ActionResult<CatalogoFirma>> GuardarFirma([FromBody] GuardarFirmaRequest request)
         {
+            var actor = DocsPermissions.Actor(HttpContext);
+            var firmaPersonal = actor != null && !DocsPermissions.Allows(HttpContext, "firmas.gestionar");
+            if (firmaPersonal && actor != null)
+            {
+                request.NombreCompleto = actor.Nombre;
+                request.Correo = actor.Correo;
+            }
+
             if (string.IsNullOrEmpty(request.FirmaImageUrl))
             {
                 return BadRequest(new { message = "La URL de la firma es requerida" });
@@ -161,7 +170,8 @@ namespace FormBuilder.API.Controllers
             if (firma == null && !string.IsNullOrEmpty(request.NombreCompleto))
             {
                 firma = await _context.CatalogoFirmas
-                    .Where(f => f.Activo && f.NombreCompleto != null && f.NombreCompleto.ToLower() == request.NombreCompleto.ToLower())
+                    .Where(f => f.Activo && f.NombreCompleto != null && f.NombreCompleto.ToLower() == request.NombreCompleto.ToLower()
+                        && (!firmaPersonal || f.Correo == null || f.Correo == "" || f.Correo == request.Correo))
                     .FirstOrDefaultAsync();
             }
 
@@ -198,6 +208,14 @@ namespace FormBuilder.API.Controllers
         [HttpPost("set-pin")]
         public async Task<ActionResult> SetPin([FromBody] SetPinRequest request)
         {
+            var actor = DocsPermissions.Actor(HttpContext);
+            var firmaPersonal = actor != null && !DocsPermissions.Allows(HttpContext, "firmas.gestionar");
+            if (firmaPersonal && actor != null)
+            {
+                request.NombreCompleto = actor.Nombre;
+                request.Correo = actor.Correo;
+            }
+
             if (string.IsNullOrWhiteSpace(request.Pin) || request.Pin.Trim().Length < 4)
             {
                 return BadRequest(new { message = "El PIN debe tener al menos 4 dígitos" });
@@ -216,7 +234,8 @@ namespace FormBuilder.API.Controllers
             if (firma == null && !string.IsNullOrEmpty(request.NombreCompleto))
             {
                 firma = await _context.CatalogoFirmas
-                    .Where(f => f.Activo && f.NombreCompleto != null && f.NombreCompleto.ToLower() == request.NombreCompleto.ToLower())
+                    .Where(f => f.Activo && f.NombreCompleto != null && f.NombreCompleto.ToLower() == request.NombreCompleto.ToLower()
+                        && (!firmaPersonal || f.Correo == null || f.Correo == "" || f.Correo == request.Correo))
                     .FirstOrDefaultAsync();
             }
 

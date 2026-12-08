@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using FormBuilder.API.Services;
 using Microsoft.EntityFrameworkCore;
 using FormBuilder.API.Data;
 using FormBuilder.API.Models;
@@ -154,6 +155,7 @@ namespace FormBuilder.API.Controllers
         [HttpGet("my/{userName}")]
         public async Task<ActionResult<IEnumerable<object>>> GetMyDrafts(string userName)
         {
+            userName = DocsPermissions.Actor(HttpContext)?.Usuario ?? userName;
             var drafts = await _context.FormDrafts
                 .Where(d => d.IsActive && d.ExpiresAt > DateTime.Now &&
                        d.UserName != null && d.UserName.ToLower() == userName.ToLower())
@@ -188,6 +190,8 @@ namespace FormBuilder.API.Controllers
                 return NotFound(new { message = "Borrador no encontrado" });
             }
 
+            if (!PuedeUsarBorrador(draft)) return StatusCode(403);
+
             if (draft.ExpiresAt <= DateTime.Now)
             {
                 draft.IsActive = false;
@@ -202,6 +206,7 @@ namespace FormBuilder.API.Controllers
         [HttpPost]
         public async Task<ActionResult<FormDraft>> CreateDraft([FromBody] FormDraft draft)
         {
+            draft.UserName = DocsPermissions.Actor(HttpContext)?.Usuario ?? draft.UserName;
             draft.CreatedAt = DateTime.Now;
             draft.UpdatedAt = DateTime.Now;
             draft.ExpiresAt = DateTime.Now.AddDays(7);
@@ -222,6 +227,8 @@ namespace FormBuilder.API.Controllers
             {
                 return NotFound(new { message = "Borrador no encontrado" });
             }
+
+            if (!PuedeUsarBorrador(draft)) return StatusCode(403);
 
             // Actualizar campos
             draft.HeaderData = updatedDraft.HeaderData;
@@ -261,6 +268,8 @@ namespace FormBuilder.API.Controllers
                 return NotFound();
             }
 
+            if (!PuedeUsarBorrador(draft)) return StatusCode(403);
+
             if (definitivo)
             {
                 _context.FormDrafts.Remove(draft);
@@ -273,6 +282,12 @@ namespace FormBuilder.API.Controllers
             await _context.SaveChangesAsync();
 
             return Ok(new { message = "Borrador eliminado" });
+        }
+
+        private bool PuedeUsarBorrador(FormDraft draft)
+        {
+            return !DocsPermissions.IsEnforced(HttpContext)
+                || string.Equals(draft.UserName, DocsPermissions.Actor(HttpContext)?.Usuario, StringComparison.OrdinalIgnoreCase);
         }
 
         // POST: api/FormDrafts/cleanup — Limpiar borradores expirados (mantenimiento)
@@ -297,6 +312,7 @@ namespace FormBuilder.API.Controllers
         [HttpGet("check/{templateId}/{userName}")]
         public async Task<ActionResult> CheckExistingDraft(int templateId, string userName)
         {
+            userName = DocsPermissions.Actor(HttpContext)?.Usuario ?? userName;
             var draft = await _context.FormDrafts
                 .Where(d => d.IsActive && d.ExpiresAt > DateTime.Now &&
                        d.TemplateID == templateId &&

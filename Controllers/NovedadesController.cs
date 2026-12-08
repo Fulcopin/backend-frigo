@@ -1,4 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
+using FormBuilder.API.Services;
 using Microsoft.EntityFrameworkCore;
 using FormBuilder.API.Data;
 using FormBuilder.API.Models;
@@ -79,10 +80,14 @@ namespace FormBuilder.API.Controllers
             ?? (Request.Headers.TryGetValue("X-Rol", out var h) ? h.ToString() : null)
             ?? (Request.Query.TryGetValue("rol", out var q) ? q.ToString() : null);
 
-        private static bool PuedePublicar(string? rol) =>
-            !string.IsNullOrWhiteSpace(rol) && RolesQuePublican.Contains(rol.Trim());
+        private bool PuedePublicar(string? rol) =>
+            DocsPermissions.IsEnforced(HttpContext) || (!string.IsNullOrWhiteSpace(rol) && RolesQuePublican.Contains(rol.Trim()));
 
-        private static string Usuario(string? u) => (u ?? "").Trim().ToLowerInvariant();
+        private string Usuario(string? u)
+        {
+            var nombre = DocsPermissions.Actor(HttpContext)?.Usuario ?? u;
+            return (nombre ?? "").Trim().ToLowerInvariant();
+        }
 
         /// <summary>Activa y dentro de su rango de fechas (las fechas son días completos).</summary>
         private IQueryable<Novedad> Vigentes()

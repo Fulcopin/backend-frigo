@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FormBuilder.API.Data;
 using FormBuilder.API.Models;
@@ -828,6 +828,9 @@ public async Task<ActionResult<object>> GetErpReport(
        [HttpPost]
         public async Task<ActionResult<FilledForm>> PostFilledForm([FromBody] FilledFormInputDto dto)
         {
+            if (!DocsPermissions.Allows(HttpContext, "firmas.firmar") && CambioImagenesDeFirma(null, dto.FirmasData))
+                return StatusCode(403, new { message = "La cuenta no tiene permiso para guardar firmas." });
+
             // Obtener el template completo para crear el snapshot
             var template = await _context.Templates.FindAsync(dto.TemplateID);
             if (template == null)
@@ -894,6 +897,38 @@ public async Task<ActionResult<object>> GetErpReport(
             return CreatedAtAction(nameof(GetFilledForm), new { id = filledForm.FormID }, filledForm);
         }
 
+        [HttpPost("{id}/duplicar")]
+        public async Task<ActionResult<FilledForm>> DuplicateFilledForm(int id, [FromBody] FilledFormInputDto actor)
+        {
+            var original = await _context.FilledForms.AsNoTracking()
+                .FirstOrDefaultAsync(form => form.FormID == id, HttpContext.RequestAborted);
+            if (original == null)
+                return NotFound();
+
+            return await PostFilledForm(new FilledFormInputDto
+            {
+                TemplateID = original.TemplateID,
+                HeaderData = original.HeaderData,
+                BodyData = original.BodyData,
+                FirmasData = "{}",
+                FilledBy = actor.FilledBy,
+                FilledByEmail = actor.FilledByEmail,
+                FilledByRole = actor.FilledByRole
+            });
+        }
+
+        [HttpPatch("{id}/vista-rapida")]
+        public Task<IActionResult> SaveQuickView(int id, [FromBody] AutosaveDto dto)
+        {
+            return AutosaveFilledForm(id, new AutosaveDto
+            {
+                HeaderData = dto.HeaderData,
+                FilledBy = dto.FilledBy,
+                FilledByEmail = dto.FilledByEmail,
+                FilledByRole = dto.FilledByRole
+            });
+        }
+
         [HttpPut("{id}")]
         public async Task<IActionResult> PutFilledForm(int id, [FromBody] FilledFormInputDto dto)
         {
@@ -917,6 +952,13 @@ public async Task<ActionResult<object>> GetErpReport(
             // y se firma sin problema entrando por Editar.
             // Solo frena cuando el guardado AGREGA una firma nueva: corregir datos de un registro
             // viejo sigue permitido.
+            if (!DocsPermissions.Allows(HttpContext, "firmas.firmar"))
+            {
+                if (dto.FirmasData != null && CambioImagenesDeFirma(existingForm.FirmasData, dto.FirmasData))
+                    return StatusCode(403, new { message = "La cuenta no tiene permiso para modificar firmas." });
+                dto.FirmasData ??= existingForm.FirmasData;
+            }
+
             if (AgregaFirmaNueva(existingForm.FirmasData, dto.FirmasData)
                 && await EstaBloqueadoParaFirmarAsync(existingForm))
             {
@@ -1032,13 +1074,21 @@ public async Task<ActionResult<object>> GetErpReport(
             if (nuevas.Count == 0) return false;
 
             var anteriores = PuestosConFirma(firmasAnteriores);
-            return nuevas.Any(puesto => !anteriores.Contains(puesto));
+            return nuevas.Keys.Any(puesto => !anteriores.ContainsKey(puesto));
         }
 
         /// <summary>Puestos que ya tienen imagen de firma (url o base64) dentro de FirmasData.</summary>
-        private static HashSet<string> PuestosConFirma(string? firmasData)
+        private static bool CambioImagenesDeFirma(string? anteriores, string? nuevas)
         {
-            var puestos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var origen = PuestosConFirma(anteriores);
+            var destino = PuestosConFirma(nuevas);
+            return origen.Count != destino.Count ||
+                destino.Any(firma => !origen.TryGetValue(firma.Key, out var imagen) || imagen != firma.Value);
+        }
+
+        private static Dictionary<string, string> PuestosConFirma(string? firmasData)
+        {
+            var puestos = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(firmasData)) return puestos;
 
             try
@@ -1052,13 +1102,12 @@ public async Task<ActionResult<object>> GetErpReport(
                     if (!kvp.Value.TryGetProperty("firma", out var firma) || firma.ValueKind != JsonValueKind.Object)
                         continue;
 
-                    bool tieneImagen =
-                        (firma.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String
-                         && !string.IsNullOrWhiteSpace(url.GetString())) ||
-                        (firma.TryGetProperty("base64", out var b64) && b64.ValueKind == JsonValueKind.String
-                         && !string.IsNullOrWhiteSpace(b64.GetString()));
-
-                    if (tieneImagen) puestos.Add(kvp.Key);
+                    var url = firma.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String
+                        ? urlValue.GetString() : null;
+                    var base64 = firma.TryGetProperty("base64", out var base64Value) && base64Value.ValueKind == JsonValueKind.String
+                        ? base64Value.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(url) || !string.IsNullOrWhiteSpace(base64))
+                        puestos[kvp.Key] = (url ?? "") + "|" + (base64 ?? "");
                 }
             }
             catch (JsonException)
@@ -1110,6 +1159,10 @@ public async Task<ActionResult<object>> GetErpReport(
             // todo lo demás y se deja la firma afuera. El usuario recibe el aviso al guardar.
             if (!string.IsNullOrEmpty(dto.FirmasData))
             {
+                if (!DocsPermissions.Allows(HttpContext, "firmas.firmar") &&
+                    CambioImagenesDeFirma(existingForm.FirmasData, dto.FirmasData))
+                    return StatusCode(403, new { message = "La cuenta no tiene permiso para modificar firmas." });
+
                 if (AgregaFirmaNueva(existingForm.FirmasData, dto.FirmasData)
                     && await EstaBloqueadoParaFirmarAsync(existingForm))
                 {
