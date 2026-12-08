@@ -1,4 +1,4 @@
-using FormBuilder.API.Data;
+﻿using FormBuilder.API.Data;
 using FormBuilder.API.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -33,9 +33,13 @@ builder.Services.AddCors(options =>
                         // Permitir cualquier origen
                         policy.AllowAnyOrigin()
                                .AllowAnyHeader()
-                               .AllowAnyMethod();
+                               .AllowAnyMethod()
+                               .WithExposedHeaders(DocsPermissions.ModeHeader);
                      });
 });
+
+DocsPermissions.AddAuthentication(builder.Services, builder.Configuration);
+builder.Services.AddScoped<DocsPermissions>();
 
 // DbContext
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -90,6 +94,8 @@ app.UseCors(MyAllowSpecificOrigins);     // 2️⃣ CORS antes de Auth
 app.UseAuthentication();                 // 3️⃣ AGREGADO: Autenticación
 app.UseAuthorization();                  // 4️⃣ Autorización
 app.MapOpenApi();                        // 4️⃣ /openapi/v1.json (contrato de la API)
+app.Use((context, next) => context.RequestServices.GetRequiredService<DocsPermissions>().InvokeAsync(context, next));
+app.MapGet("/api/PermisosDocs/mios", (HttpContext context, DocsPermissions permissions) => permissions.MineAsync(context));
 app.MapControllers();                    // 5️⃣ Controladores al final
 
 // --- Parche de esquema (idempotente) ---

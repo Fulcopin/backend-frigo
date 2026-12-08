@@ -1,4 +1,4 @@
-using FormBuilder.API.Data;
+﻿using FormBuilder.API.Data;
 using FormBuilder.API.Models;
 using FormBuilder.API.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -52,6 +52,13 @@ namespace FormBuilder.API.Controllers
                         || t.AsignadoAEmail.ToLower() == destinatario);
                 }
 
+                var actor = DocsPermissions.Actor(HttpContext);
+                if (actor != null && !DocsPermissions.Allows(HttpContext, "mensajes.responder"))
+                {
+                    var email = (actor.Correo ?? actor.Usuario).ToLowerInvariant();
+                    consulta = _context.Tickets.Where(t => t.CreadoPorEmail.ToLower() == email);
+                }
+
                 var tickets = await consulta
                     .OrderByDescending(t => t.CreadoEn)
                     .ToListAsync();
@@ -71,6 +78,13 @@ namespace FormBuilder.API.Controllers
         {
             try
             {
+                var actor = DocsPermissions.Actor(HttpContext);
+                if (actor != null)
+                {
+                    ticket.CreadoPorNombre = actor.Nombre;
+                    ticket.CreadoPorEmail = actor.Correo ?? actor.Usuario;
+                }
+
                 if (string.IsNullOrWhiteSpace(ticket.Titulo) || string.IsNullOrWhiteSpace(ticket.Descripcion))
                 {
                     return BadRequest(new { message = "Título y descripción son requeridos" });

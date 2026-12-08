@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -336,6 +336,9 @@ public class ImagesController : ControllerBase
             });
         }
     }
+
+    [HttpGet("soporte")]
+    public IActionResult Soporte() => NoContent();
 
     public class PrefetchRequest
     {
