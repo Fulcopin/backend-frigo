@@ -361,6 +361,29 @@ namespace FormBuilder.API.Controllers
             var lote = await _context.LotesInventario.FindAsync(id);
             if (lote == null) return NotFound(new { message = $"Lote con ID {id} no encontrado." });
 
+            // 🔢 Número de lote: se puede corregir, pero no puede quedar repetido.
+            if (!string.IsNullOrWhiteSpace(dto.NumeroLote))
+            {
+                var nuevoNumero = dto.NumeroLote.Trim();
+                if (!string.Equals(nuevoNumero, lote.NumeroLote, StringComparison.Ordinal))
+                {
+                    var repetido = await _context.LotesInventario
+                        .AnyAsync(l => l.NumeroLote == nuevoNumero && l.Id != id);
+                    if (repetido)
+                        return BadRequest(new { message = $"Ya existe un lote con el número {nuevoNumero}." });
+
+                    // El historial sigue al lote: se renombra en sus movimientos.
+                    var movs = await _context.MovimientosInventario
+                        .Where(m => m.LoteInventarioId == id || m.NumeroLote == lote.NumeroLote)
+                        .ToListAsync();
+                    foreach (var m in movs) m.NumeroLote = nuevoNumero;
+                    lote.NumeroLote = nuevoNumero;
+                }
+            }
+            if (dto.Proceso != null)          lote.Proceso = dto.Proceso.Trim();
+            if (dto.LotePadre != null)        lote.LotePadre = string.IsNullOrWhiteSpace(dto.LotePadre) ? null : dto.LotePadre.Trim();
+            if (dto.Fecha.HasValue)           lote.Fecha = dto.Fecha.Value.Date;
+
             if (dto.Producto != null)         lote.Producto = dto.Producto.Trim();
             if (dto.Clasificacion != null)    lote.Clasificacion = dto.Clasificacion.Trim();
             if (dto.TipoDesperdicio != null)  lote.TipoDesperdicio = dto.TipoDesperdicio.Trim();
@@ -379,6 +402,32 @@ namespace FormBuilder.API.Controllers
                 if (dto.PesoEntrada.HasValue) lote.PesoEntrada = dto.PesoEntrada.Value;
                 if (dto.Desperdicio.HasValue) lote.Desperdicio = dto.Desperdicio.Value;
                 lote.PesoNeto = Math.Max(0, lote.PesoEntrada - lote.Desperdicio);
+            }
+            if (dto.PesoNeto.HasValue) lote.PesoNeto = Math.Max(0, dto.PesoNeto.Value);
+
+            // 📒 Saldo corregido a mano: el kardex tiene que enterarse. Se anota
+            // la diferencia como entrada o salida ("Ajuste manual") para que la
+            // suma de movimientos siga coincidiendo con el saldo del lote.
+            if (dto.Saldo.HasValue)
+            {
+                var saldoNuevo = Math.Max(0, dto.Saldo.Value);
+                var diferencia = saldoNuevo - lote.Saldo;
+                if (Math.Abs(diferencia) > 0.0001m)
+                {
+                    _context.MovimientosInventario.Add(new MovimientoInventario
+                    {
+                        LoteInventarioId = lote.Id,
+                        NumeroLote = lote.NumeroLote,
+                        Tipo = diferencia > 0 ? "entrada" : "salida",
+                        Cantidad = Math.Abs(diferencia),
+                        SaldoResultante = saldoNuevo,
+                        Proceso = "Ajuste manual de inventario",
+                        FormId = null,
+                        Notas = $"Ajuste manual: {lote.Saldo:0.##} → {saldoNuevo:0.##} lb",
+                        CreadoEn = DateTime.UtcNow,
+                    });
+                }
+                lote.Saldo = saldoNuevo;
             }
 
             lote.ActualizadoEn = DateTime.UtcNow;

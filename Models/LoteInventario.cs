@@ -105,14 +105,25 @@ namespace FormBuilder.API.Models
         public string? LoteOrigenConsumir { get; set; }
     }
 
+    /// <summary>
+    /// Edición manual de un lote. Todos los campos son opcionales: se aplica
+    /// solo lo que llega. Se amplió para poder corregir un lote completo desde
+    /// el Inventario (antes solo producto, clasificación, estado y pesos).
+    /// </summary>
     public class LoteInventarioUpdateDto
     {
+        public string? NumeroLote { get; set; }
+        public string? Proceso { get; set; }
         public string? Producto { get; set; }
         public string? Clasificacion { get; set; }
         public decimal? PesoEntrada { get; set; }
         public decimal? Desperdicio { get; set; }
+        public decimal? PesoNeto { get; set; }
+        public decimal? Saldo { get; set; }
         public string? TipoDesperdicio { get; set; }
         public string? Estado { get; set; }
         public string? Notas { get; set; }
+        public string? LotePadre { get; set; }
+        public DateTime? Fecha { get; set; }
     }
 }
