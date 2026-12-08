@@ -1,0 +1,14 @@
+﻿<Project>
+  <!--
+    C# Dev Kit agrega una tarea de MSBuild (WriteProjectDataSliceTask) que está
+    compilada para .NET 10. En esta máquina sólo está instalado el SDK/runtime 9,
+    así que la compilación lanzada desde el editor falla con:
+        MSB4062 ... Could not load file or assembly 'System.Runtime, Version=10.0.0.0'
+    No es un error del proyecto: `dotnet build` desde la terminal compila bien.
+    Acá se apaga esa integración para que el editor no interfiera.
+  -->
+  <PropertyGroup>
+    <EnableProjectDataOnBuild>false</EnableProjectDataOnBuild>
+    <EnableProjectDataInProjectFolder>false</EnableProjectDataInProjectFolder>
+  </PropertyGroup>
+</Project>
