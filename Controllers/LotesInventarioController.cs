@@ -315,6 +315,34 @@ namespace FormBuilder.API.Controllers
             }
 
             await _context.SaveChangesAsync();
+
+            // 📥 LIBRO DE MOVIMIENTOS: cada lote que entra deja su ENTRADA.
+            // El alta individual ya la registraba, pero el alta en lote (la que
+            // usan los formularios con tabla de lotes) NO: los lotes existían en
+            // el inventario sin ningún movimiento, así que el Kardex y el flujo
+            // de entradas/salidas salían vacíos (1.200 lotes y 144 movimientos).
+            var aRegistrar = creados.Concat(actualizados).ToList();
+            foreach (var lote in aRegistrar)
+            {
+                var yaTiene = await _context.MovimientosInventario
+                    .AnyAsync(m => m.LoteInventarioId == lote.Id);
+                if (yaTiene) continue;
+
+                _context.MovimientosInventario.Add(new MovimientoInventario
+                {
+                    LoteInventarioId = lote.Id,
+                    NumeroLote = lote.NumeroLote,
+                    Tipo = "entrada",
+                    Cantidad = lote.PesoNeto,
+                    SaldoResultante = lote.Saldo,
+                    Proceso = lote.Proceso,
+                    FormId = lote.FormId,
+                    Notas = "Ingreso del lote",
+                    CreadoEn = lote.CreadoEn,
+                });
+            }
+            await _context.SaveChangesAsync();
+
             return Ok(new
             {
                 creados = creados.Count,
@@ -553,6 +581,50 @@ namespace FormBuilder.API.Controllers
                 tamano,
                 hayMas = pagina * tamano < total,
                 datos,
+            });
+        }
+
+        // ── POST /api/LotesInventario/reparar-movimientos ─────────────────────
+        /// <summary>
+        /// Crea la ENTRADA que le falta a los lotes que se dieron de alta sin
+        /// movimiento (el alta en lote no la registraba). No duplica nada: solo
+        /// mira los lotes que no tienen NINGÚN movimiento. Se corre una vez para
+        /// que el Kardex y el flujo de entradas/salidas tengan la historia completa.
+        /// </summary>
+        [HttpPost("reparar-movimientos")]
+        public async Task<ActionResult> RepararMovimientos()
+        {
+            var ahora = DateTime.UtcNow;
+            var lotes = await _context.LotesInventario.AsNoTracking().ToListAsync();
+            var conMovimiento = (await _context.MovimientosInventario
+                    .Select(m => m.LoteInventarioId)
+                    .Distinct()
+                    .ToListAsync())
+                .ToHashSet();
+
+            var faltantes = lotes.Where(l => !conMovimiento.Contains(l.Id)).ToList();
+            foreach (var l in faltantes)
+            {
+                _context.MovimientosInventario.Add(new MovimientoInventario
+                {
+                    LoteInventarioId = l.Id,
+                    NumeroLote = l.NumeroLote,
+                    Tipo = "entrada",
+                    Cantidad = l.PesoNeto,
+                    SaldoResultante = l.Saldo,
+                    Proceso = l.Proceso,
+                    FormId = l.FormId,
+                    Notas = "Ingreso del lote (regularizado)",
+                    CreadoEn = l.CreadoEn == default ? ahora : l.CreadoEn,
+                });
+            }
+            if (faltantes.Count > 0) await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                lotes = lotes.Count,
+                sinMovimiento = faltantes.Count,
+                creados = faltantes.Count,
             });
         }
 
