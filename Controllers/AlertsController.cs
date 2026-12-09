@@ -55,13 +55,22 @@ namespace FormBuilder.API.Controllers
 
         // GET /api/Alerts/active
         [HttpGet("active")]
-        public async Task<ActionResult<IEnumerable<Alert>>> GetActiveAlerts()
+        public async Task<ActionResult<IEnumerable<Alert>>> GetActiveAlerts([FromQuery] int limit = 300)
         {
             try
             {
+                // ⚡ Antes devolvía TODAS las no leídas: con la tabla crecida eran
+                // 21.699 alertas y 10 MB por pedido, y la pantalla tardaba una
+                // eternidad en abrir. Ahora trae las últimas (300 por defecto) y
+                // el que necesite más las pide con ?limit=.
+                if (limit <= 0) limit = 300;
+                if (limit > 2000) limit = 2000;
+
                 var alerts = await _context.Alerts
+                    .AsNoTracking()
                     .Where(a => !a.IsRead)
                     .OrderByDescending(a => a.CreatedDate)
+                    .Take(limit)
                     .ToListAsync();
 
                 return Ok(alerts);
@@ -71,6 +80,42 @@ namespace FormBuilder.API.Controllers
                 _logger.LogError(ex, "Error al obtener alertas activas");
                 return StatusCode(500, new { message = "Error al obtener alertas" });
             }
+        }
+
+        // POST /api/Alerts/purgar-duplicadas
+        /// <summary>
+        /// Limpia la tabla de alertas repetidas: de cada grupo (tipo + formulario
+        /// + mensaje) deja solo la más nueva. El servicio de fondo fue creando la
+        /// misma alerta una y otra vez (había 21.699 sin leer, con mensajes
+        /// repetidos 940 veces), y eso era lo que hacía lenta la pantalla.
+        /// Con ?soloLeidas=true respeta las no leídas y limpia solo las viejas.
+        /// </summary>
+        [HttpPost("purgar-duplicadas")]
+        public async Task<ActionResult> PurgarDuplicadas([FromQuery] bool soloLeidas = false)
+        {
+            var todas = await _context.Alerts.ToListAsync();
+            var mantener = todas
+                .GroupBy(a => new { a.Type, a.FormId, Msg = a.Message ?? "" })
+                .SelectMany(g => g.OrderByDescending(a => a.CreatedDate).Take(1))
+                .Select(a => a.Id)
+                .ToHashSet();
+
+            var sobran = todas
+                .Where(a => !mantener.Contains(a.Id) && (!soloLeidas || a.IsRead))
+                .ToList();
+
+            if (sobran.Count > 0)
+            {
+                _context.Alerts.RemoveRange(sobran);
+                await _context.SaveChangesAsync();
+            }
+
+            return Ok(new
+            {
+                total = todas.Count,
+                borradas = sobran.Count,
+                quedan = todas.Count - sobran.Count,
+            });
         }
 
         // GET /api/Alerts/config
@@ -429,7 +474,8 @@ namespace FormBuilder.API.Controllers
             [FromQuery] DateTime? startDate,
             [FromQuery] DateTime? endDate,
             [FromQuery] string? type,
-            [FromQuery] string? status)
+            [FromQuery] string? status,
+            [FromQuery] int limit = 500)
         {
             try
             {
@@ -455,8 +501,14 @@ namespace FormBuilder.API.Controllers
                     query = query.Where(a => a.Status == status);
                 }
 
+                // ⚡ Igual que /active: se limita lo que se devuelve (500 por
+            // defecto). El historial completo se consulta por rango de fechas.
+            var tope = limit <= 0 ? 500 : Math.Min(limit, 5000);
+
                 var alerts = await query
+                    .AsNoTracking()
                     .OrderByDescending(a => a.CreatedDate)
+                    .Take(tope)
                     .ToListAsync();
 
                 return Ok(alerts);
