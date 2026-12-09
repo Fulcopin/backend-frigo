@@ -131,7 +131,19 @@ namespace FormBuilder.API.Controllers
                                        is var li && !string.IsNullOrWhiteSpace(li) ? li
                                        : TextoQueContenga(fila, "LOTE", "PROVEEDOR").Trim();
                             var loteProveedor = TextoQueContenga(fila, "LOTE PROVEEDOR");
-                            var peso = Numero(TextoQueContenga(fila, "PESO"));
+                            // El valor puede venir como PESO (lb) o como PRESIÓN PSI
+                            // según cómo se armó la tabla del MT-04. Antes solo se
+                            // buscaba "PESO" y en las tablas con PRESIÓN PSI el total
+                            // salía en 0 aunque hubiera 70 lotes cargados.
+                            var valorPeso = TextoQueContenga(fila, "PESO");
+                            var unidad = "lb";
+                            if (string.IsNullOrWhiteSpace(valorPeso))
+                            {
+                                valorPeso = TextoQueContenga(fila, "PRESION");
+                                if (string.IsNullOrWhiteSpace(valorPeso)) valorPeso = TextoQueContenga(fila, "PSI");
+                                if (!string.IsNullOrWhiteSpace(valorPeso)) unidad = "PSI";
+                            }
+                            var peso = Numero(valorPeso);
 
                             if (string.IsNullOrWhiteSpace(producto) && peso <= 0) continue;
                             if (string.IsNullOrWhiteSpace(producto)) producto = "(sin producto)";
@@ -145,6 +157,7 @@ namespace FormBuilder.API.Controllers
 
                             p.TotalLbs += peso;
                             p.Filas++;
+                            if (unidad == "PSI" && p.Unidad == "lb") p.Unidad = "PSI";
 
                             var b = botella.Trim();
                             if (!string.IsNullOrWhiteSpace(b) && !p.Botellas.Contains(b)) p.Botellas.Add(b);
@@ -317,6 +330,8 @@ namespace FormBuilder.API.Controllers
     public class ProductoStockDto
     {
         public string Producto { get; set; } = "";
+        /// <summary>Unidad del total: "lb" (PESO) o "PSI" (PRESIÓN).</summary>
+        public string Unidad { get; set; } = "lb";
         public decimal TotalLbs { get; set; }
         public int Filas { get; set; }
         public int BotellasCount { get; set; }
