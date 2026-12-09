@@ -22,7 +22,8 @@ namespace FormBuilder.API.Controllers
     [Route("api/[controller]")]
     public class StockTanquesController : ControllerBase
     {
-        private const int TEMPLATE_MT04 = 162;
+        private const int TEMPLATE_MT04 = 162;   // FOR-MT-10 · Recepción de Tanques de Gas
+        private const int TEMPLATE_MT07 = 160;   // FOR-MT-07 · Control de Consumo Diario (salidas)
         private const string NOMBRE_CONFIG = "STOCK_TANQUES";
 
         private readonly ApplicationDbContext _context;
@@ -198,6 +199,80 @@ namespace FormBuilder.API.Controllers
                 p.LotesCount = p.Lotes.Count;
             }
 
+            // ── CONSUMOS (FOR-MT-07) ────────────────────────────────────────
+            // Los formularios de consumo diario dicen cuántas libras salieron de
+            // cada lote. Se descuentan del total ingresado para mostrar lo que
+            // realmente queda en los tanques.
+            var loteAProducto = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in productos.Values)
+                foreach (var l in p.Lotes)
+                    if (!string.IsNullOrWhiteSpace(l)) loteAProducto[l] = p.Producto;
+
+            var consumos = await _context.FilledForms.AsNoTracking()
+                .Where(f => f.TemplateID == TEMPLATE_MT07)
+                .OrderByDescending(f => f.CreatedAt)
+                .Select(f => new { f.FormID, f.BodyData, f.CreatedAt })
+                .ToListAsync();
+
+            foreach (var f in consumos)
+            {
+                if (string.IsNullOrWhiteSpace(f.BodyData)) continue;
+                JsonDocument doc;
+                try { doc = JsonDocument.Parse(f.BodyData); } catch { continue; }
+
+                using (doc)
+                {
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var bloque in doc.RootElement.EnumerateArray())
+                    {
+                        if (bloque.ValueKind != JsonValueKind.Object) continue;
+                        if (!bloque.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) continue;
+
+                        foreach (var fila in data.EnumerateArray())
+                        {
+                            if (fila.ValueKind != JsonValueKind.Object) continue;
+                            var lote = TextoQueContenga(fila, "LOTE INTERNO");
+                            if (string.IsNullOrWhiteSpace(lote)) lote = TextoQueContenga(fila, "CODIGO");
+                            if (string.IsNullOrWhiteSpace(lote)) continue;
+                            var consumido = Numero(TextoQueContenga(fila, "CONSUMO"));
+                            if (consumido <= 0) continue;
+
+                            var producto = loteAProducto.TryGetValue(lote.Trim(), out var pr) ? pr : "(sin producto)";
+                            var clave = Norm(producto);
+                            if (!productos.TryGetValue(clave, out var p))
+                            {
+                                p = new ProductoStockDto { Producto = producto };
+                                productos[clave] = p;
+                            }
+
+                            var grupo = p.ConsumosPorFormulario.FirstOrDefault(x => x.FormId == f.FormID);
+                            if (grupo == null)
+                            {
+                                grupo = new FormularioStockDto
+                                {
+                                    FormId = f.FormID,
+                                    Fecha = f.CreatedAt.Date,
+                                };
+                                p.ConsumosPorFormulario.Add(grupo);
+                            }
+                            grupo.SubtotalLbs += consumido;
+                            if (!grupo.Lotes.Contains(lote.Trim())) grupo.Lotes.Add(lote.Trim());
+                            p.Consumido += consumido;
+                        }
+                    }
+                }
+            }
+
+            foreach (var p in productos.Values)
+            {
+                p.TotalLbs = Math.Round(p.TotalLbs, 4);
+                p.Consumido = Math.Round(p.Consumido, 4);
+                p.Disponible = Math.Round(p.TotalLbs - p.Consumido, 4);
+                p.ConsumosPorFormulario = p.ConsumosPorFormulario
+                    .OrderByDescending(x => x.Fecha)
+                    .ToList();
+            }
+
             return productos.Values
                 .OrderByDescending(p => p.TotalLbs)
                 .ToList();
@@ -340,6 +415,12 @@ namespace FormBuilder.API.Controllers
         public List<string> Lotes { get; set; } = new();
         public List<IngresoStockDto> Ingresos { get; set; } = new();
         public List<FormularioStockDto> DetallePorFormulario { get; set; } = new();
+        /// <summary>Consumos (MT-07) de este producto.</summary>
+        public List<FormularioStockDto> ConsumosPorFormulario { get; set; } = new();
+        /// <summary>Total consumido por los formularios de consumo.</summary>
+        public decimal Consumido { get; set; }
+        /// <summary>Total ingresado − consumido.</summary>
+        public decimal Disponible { get; set; }
     }
 
     public class IngresoStockDto
