@@ -107,6 +107,19 @@ namespace FormBuilder.API.Controllers
 
             var productos = new Dictionary<string, ProductoStockDto>();
 
+            // Saldo actual de cada lote: para mostrar, al lado del valor de
+            // ingreso, cuánto queda hoy en el inventario (los consumos del MT-07
+            // ya están descontados ahí).
+            var saldoPorLote = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            foreach (var l in await _context.LotesInventario.AsNoTracking()
+                         .Select(x => new { x.NumeroLote, x.Saldo })
+                         .ToListAsync())
+            {
+                if (string.IsNullOrWhiteSpace(l.NumeroLote)) continue;
+                if (!saldoPorLote.ContainsKey(l.NumeroLote.Trim()))
+                    saldoPorLote[l.NumeroLote.Trim()] = l.Saldo;
+            }
+
             foreach (var f in forms)
             {
                 if (string.IsNullOrWhiteSpace(f.BodyData)) continue;
@@ -173,6 +186,9 @@ namespace FormBuilder.API.Controllers
                                 Lote = l,
                                 LoteProveedor = loteProveedor.Trim(),
                                 Peso = peso,
+                                SaldoActual = !string.IsNullOrWhiteSpace(l) && saldoPorLote.ContainsKey(l.Trim())
+                                    ? saldoPorLote[l.Trim()]
+                                    : (decimal?)null,
                             });
                         }
                     }
@@ -431,6 +447,8 @@ namespace FormBuilder.API.Controllers
         public string Lote { get; set; } = "";
         public string LoteProveedor { get; set; } = "";
         public decimal Peso { get; set; }
+        /// <summary>Lo que queda hoy en el inventario de ese lote (null = no existe).</summary>
+        public decimal? SaldoActual { get; set; }
     }
 
     public class FormularioStockDto
