@@ -1277,7 +1277,7 @@ public async Task<ActionResult<object>> GetErpReport(
                         foreach (var prop in doc.RootElement.EnumerateObject())
                         {
                             if (EsInterna(prop.Name) || !EsEscalar(prop.Value)) continue;
-                            plano[$"h:{prop.Name}"] = Texto(prop.Value);
+                            plano[$"h:{NormAudit(prop.Name)}"] = Texto(prop.Value);
                         }
                     }
                 }
@@ -1318,7 +1318,7 @@ public async Task<ActionResult<object>> GetErpReport(
                                         if (EsInterna(celda.Name) || !EsEscalar(celda.Value)) continue;
                                         // Se compara por el nombre base: una columna duplicada
                                         // ("X" y "X_col3") es la MISMA celda, no dos cambios.
-                                        plano[$"b:{elemIdx}:{filaIdx}:{BaseDeColumnaAudit(celda.Name)}"] = Texto(celda.Value);
+                                        plano[$"b:{NormAudit(BaseDeColumnaAudit(celda.Name))}:{filaIdx}"] = Texto(celda.Value);
                                     }
                                 }
                             }
@@ -1328,7 +1328,7 @@ public async Task<ActionResult<object>> GetErpReport(
                                 foreach (var campo in data.EnumerateObject())
                                 {
                                     if (EsInterna(campo.Name) || !EsEscalar(campo.Value)) continue;
-                                    plano[$"b:{elemIdx}:{campo.Name}"] = Texto(campo.Value);
+                                    plano[$"b:{NormAudit(campo.Name)}"] = Texto(campo.Value);
                                 }
                             }
                         }
@@ -1338,6 +1338,34 @@ public async Task<ActionResult<object>> GetErpReport(
             }
 
             return plano;
+        }
+
+        /// <summary>Convierte una clave aplanada en un cambio con sus partes separadas.</summary>
+        /// <summary>
+        /// Normaliza el nombre de un campo para comparar: mayúsculas, sin tildes
+        /// y con los espacios colapsados.
+        ///
+        /// No se usa el índice del bloque porque al editar un formulario el orden
+        /// de los bloques cambia (se agrega o se quita uno) y las MISMAS celdas
+        /// quedaban con otro índice: el historial comparaba "LOTE MP" contra otra
+        /// tabla y marcaba 119 valores modificados con el "antes" vacío, cuando no
+        /// había cambiado nada.
+        /// </summary>
+        private static string NormAudit(string? nombre)
+        {
+            var t = (nombre ?? "").Trim().ToUpperInvariant();
+            var sb = new System.Text.StringBuilder(t.Length);
+            var espacio = false;
+            foreach (var ch in t.Normalize(System.Text.NormalizationForm.FormD))
+            {
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) ==
+                    System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+                if (char.IsWhiteSpace(ch)) { espacio = true; continue; }
+                if (espacio && sb.Length > 0) sb.Append(' ');
+                espacio = false;
+                sb.Append(ch);
+            }
+            return sb.ToString().Trim();
         }
 
         /// <summary>Convierte una clave aplanada en un cambio con sus partes separadas.</summary>
