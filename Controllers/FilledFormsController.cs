@@ -1565,7 +1565,11 @@ public async Task<ActionResult<object>> GetErpReport(
                 }
                 catch (JsonException) { detalle = new List<CambioValorDto>(); }
 
-                if (detalle.Count > 0 && detalle.All(d => string.IsNullOrWhiteSpace(d.Antes)))
+                // Se descartan solo las "fotos vacías" grandes (el bug que marcaba
+                // 211 valores). Una edición chica que LLENA una celda que estaba
+                // vacía es legítima: antes se perdía y el formulario no aparecía
+                // como editado (caso de agregar una observación).
+                if (detalle.Count >= 5 && detalle.All(d => string.IsNullOrWhiteSpace(d.Antes)))
                     continue;
 
                 totalCambiosVisibles += detalle.Count;
