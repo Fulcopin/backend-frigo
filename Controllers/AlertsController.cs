@@ -118,6 +118,51 @@ namespace FormBuilder.API.Controllers
             });
         }
 
+        // GET /api/Alerts/resumen
+        /// <summary>
+        /// Conteo liviano para la barra superior y el inicio: cuántas alertas hay
+        /// sin leer (y por tipo). Devuelve un puñado de bytes en vez de las 300
+        /// alertas completas.
+        /// </summary>
+        [HttpGet("resumen")]
+        public async Task<ActionResult> GetResumen()
+        {
+            try
+            {
+                var activas = await _context.Alerts.AsNoTracking()
+                    .Where(a => !a.IsRead)
+                    .Select(a => new { a.Type, a.FormCode, a.Message, a.CreatedDate })
+                    .ToListAsync();
+
+                var porTipo = activas
+                    .GroupBy(a => a.Type ?? "otro")
+                    .Select(g => new { tipo = g.Key, cantidad = g.Count() })
+                    .OrderByDescending(x => x.cantidad)
+                    .ToList();
+
+                return Ok(new
+                {
+                    total = activas.Count,
+                    porTipo,
+                    recientes = activas
+                        .OrderByDescending(a => a.CreatedDate)
+                        .Take(5)
+                        .Select(a => new
+                        {
+                            formCode = a.FormCode,
+                            mensaje = a.Message,
+                            fecha = a.CreatedDate,
+                            tipo = a.Type,
+                        }),
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error al resumir alertas");
+                return StatusCode(500, new { message = "Error al resumir alertas" });
+            }
+        }
+
         // GET /api/Alerts/config
         [HttpGet("config")]
         public async Task<ActionResult<AlertConfiguration>> GetConfiguration()
