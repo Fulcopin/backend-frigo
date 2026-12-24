@@ -144,6 +144,19 @@ namespace FormBuilder.API.Controllers
                 {
                     total = activas.Count,
                     porTipo,
+                    // ⚠️ Los avisos de formularios (opcion/umbral) se listan aparte:
+                    // son pocos y si no, las alertas de firmas los tapan.
+                    avisos = activas
+                        .Where(a => (a.Type ?? "") == "aviso_opcion")
+                        .OrderByDescending(a => a.CreatedDate)
+                        .Take(5)
+                        .Select(a => new
+                        {
+                            formCode = a.FormCode,
+                            mensaje = a.Message,
+                            fecha = a.CreatedDate,
+                            tipo = a.Type,
+                        }),
                     recientes = activas
                         .OrderByDescending(a => a.CreatedDate)
                         .Take(5)
