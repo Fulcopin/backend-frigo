@@ -601,6 +601,42 @@ namespace FormBuilder.API.Controllers
             }
         }
 
+        // POST /api/Alerts/aviso
+        /// <summary>
+        /// Aviso de una opción marcada como "⚠️ avisar" en la plantilla.
+        /// NO manda correo: solo deja la alerta en el panel (Novedades → Alertas)
+        /// con el formulario y la opción elegida, para que Administración la vea.
+        /// </summary>
+        [HttpPost("aviso")]
+        public async Task<ActionResult> CreateAviso([FromBody] AvisoOpcionRequest request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.Mensaje))
+                return BadRequest(new { message = "Falta el mensaje del aviso." });
+
+            var titulo = string.IsNullOrWhiteSpace(request.FormCode)
+                ? $"Aviso: {request.Columna} = {request.Opcion}"
+                : $"{request.FormCode} · {request.Columna} = {request.Opcion}";
+
+            var alert = new Alert
+            {
+                Type = "aviso_opcion",
+                Priority = string.IsNullOrWhiteSpace(request.Prioridad) ? "media" : request.Prioridad,
+                Title = titulo,
+                Message = request.Mensaje,
+                TargetEmail = string.Empty,
+                FormId = request.FormId,
+                FormCode = request.FormCode,
+                CreatedDate = DateTime.Now,
+                Status = "pending",
+                IsRead = false,
+            };
+
+            _context.Alerts.Add(alert);
+            await _context.SaveChangesAsync();
+
+            return Ok(new { success = true, alertId = alert.Id });
+        }
+
         // POST /api/Alerts/manual
         [HttpPost("manual")]
         public async Task<ActionResult> CreateManualAlert([FromBody] CreateManualAlertRequest request)
@@ -800,5 +836,15 @@ namespace FormBuilder.API.Controllers
 
             return html;
         }
+    }
+
+    public class AvisoOpcionRequest
+    {
+        public int? FormId { get; set; }
+        public string? FormCode { get; set; }
+        public string? Columna { get; set; }
+        public string? Opcion { get; set; }
+        public string? Mensaje { get; set; }
+        public string? Prioridad { get; set; }
     }
 }
