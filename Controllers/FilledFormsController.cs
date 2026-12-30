@@ -61,6 +61,39 @@ namespace FormBuilder.API.Controllers
             return Ok(result);
         }
 
+        // ⚡ ENDPOINT LIVIANO PARA LA CALCULADORA
+        // /FilledForms devuelve TODO (firmas, observaciones, plantilla
+        // completa) y con 5.800 registros pesa 41 MB: la calculadora del plan
+        // quedaba "Cargando formularios..." media hora. Acá solo van los campos
+        // que la calculadora usa, filtrados por fecha y con tope.
+        [HttpGet("calc")]
+        public async Task<ActionResult> GetCalcForms(
+            [FromQuery] DateTime? desde = null,
+            [FromQuery] DateTime? hasta = null,
+            [FromQuery] int max = 4000)
+        {
+            if (max <= 0 || max > 20000) max = 4000;
+            var q = _context.FilledForms.AsNoTracking().AsQueryable();
+            if (desde.HasValue) q = q.Where(f => (f.FechaRegistro ?? f.CreatedAt) >= desde.Value);
+            if (hasta.HasValue) q = q.Where(f => (f.FechaRegistro ?? f.CreatedAt) < hasta.Value.AddDays(1));
+
+            var res = await q.OrderByDescending(f => f.CreatedAt).Take(max)
+                .Select(f => new
+                {
+                    f.FormID,
+                    f.TemplateID,
+                    TemplateName = f.Template != null ? f.Template.Nombre : null,
+                    TemplateCode = f.Template != null ? f.Template.Codigo : null,
+                    f.HeaderData,
+                    f.BodyData,
+                    f.CreatedAt,
+                    f.FechaRegistro,
+                    f.TipoProducto,
+                })
+                .ToListAsync();
+            return Ok(res);
+        }
+
         // 🆕 ENDPOINT LIGERO: Lista de formularios sin datos pesados (para importador de columnas)
         [HttpGet("list")]
         public async Task<ActionResult<IEnumerable<object>>> GetFilledFormsList()
